@@ -266,8 +266,8 @@ SQLite는 쓰기 잠금이 DB 전체 단위라 서로 다른 사용자의 발급
 
 ### 9.3 롤백
 
-- 배포 workflow의 자동 롤백은 이전 `docker-compose.yml`과 이미지 태그로 되돌린다. 이전 Compose는 `PATH_ALIAS_DB_PASSWORD`를 요구하므로 workflow는 이 비밀값이 있으면 계속 전달한다. 남겨 둔 `path-alias-pg` 볼륨의 v3 행이 그대로 쓰인다.
-- 수동 롤백: 이전 Compose 파일과 `IMAGE_TAG`로 `docker compose up -d`, `.env`에 `PATH_ALIAS_DB_PASSWORD`를 넣는다.
+- 수동 배포 전에 이전 Compose 파일·이미지 태그·설정을 백업한다. 이전 Compose가 `PATH_ALIAS_DB_PASSWORD`를 요구하면 롤백 때 비공개 설정에서 해당 값을 제공한다. 남겨 둔 `path-alias-pg` 볼륨의 v3 행이 그대로 쓰인다.
+- 수동 롤백은 비공개 배포 환경을 주입한 상태에서 이전 Compose 파일과 `IMAGE_TAG`로 `docker compose up -d --wait`를 실행하고 건강 상태를 다시 검사한다.
 - 롤백 뒤 SQLite에서 발급된 별칭은 사라지므로 열린 탭은 한 번 새로고침해야 한다.
 
 ## 10. 설정 요약

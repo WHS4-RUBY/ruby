@@ -1,0 +1,64 @@
+name: Publish images
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  PUBLISH_SHA: ${{ github.event.workflow_run.head_sha }}
+
+concurrency:
+  group: image-publish
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - service: detection
+            context: ./detection
+          - service: defense
+            context: ./defense
+          - service: decoy-sidecar
+            context: ./defense/CHeat-defense-proxy/defense_proxy_v2
+          - service: account-response-overlay
+            context: ./defense/account-response-overlay
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.PUBLISH_SHA }}
+
+      - name: Set image prefix (lowercase)
+        run: echo "IMAGE_PREFIX=${REGISTRY}/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_ENV"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ${{ matrix.service }}
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:latest
+            ${{ env.IMAGE_PREFIX }}/${{ matrix.service }}:${{ env.PUBLISH_SHA }}
+
+      - name: Record manual deployment handoff
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          printf '### Manual deployment handoff\n\n- CI SHA: %s\n- Published image: %s/%s:%s\n- Server deployment: pending. Deploy this SHA from an approved workstation after all four image jobs succeed.\n' \
+            "$PUBLISH_SHA" "$IMAGE_PREFIX" "$SERVICE" "$PUBLISH_SHA" >> "$GITHUB_STEP_SUMMARY"
