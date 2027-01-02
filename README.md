@@ -45,19 +45,13 @@ ModSecurity/OWASP CRS, 행동 기반 휴리스틱, Honey/Deception 신호와 실
 
 ## 서버 배포
 
-서버에서는 [`.env.example`](.env.example)을 `.env`로 복사한 뒤 `IMAGE_PREFIX`, 배포할 `IMAGE_TAG`, `PUBLIC_TARGET_ORIGIN`을 설정합니다. 운영 Compose는 두 대시보드 비밀번호와 `PAYLOAD_FINGERPRINT_KEY`, `DCID_HMAC_SECRET`, `ACCOUNT_ID_HASH_KEY`, `OVERLAY_DETECTOR_KEY`가 없으면 시작하지 않습니다. GitHub Actions 배포에서는 `DEFENSE_DASHBOARD_PASSWORD`를 두 대시보드에 사용하고, 기존 `DCID_HMAC_SECRET`에서 도메인을 분리한 오버레이 서명 키를 파생합니다. 수동 배포에서는 별도의 안정적인 64자 hex `OVERLAY_DETECTOR_KEY`를 설정하고 재배포 때 값을 유지해야 합니다.
+[`Publish images`](.github/workflows/publish-images.yml) 워크플로는 `main`의 CI가 성공한 커밋에서 네 이미지를 GHCR에 `latest`와 **전체 커밋 SHA** 태그로 게시합니다. 이 작업이 성공해도 서버는 변경되지 않습니다. 네 이미지 작업이 모두 성공한 뒤, 허용된 운영 컴퓨터에서 같은 SHA를 지정해 수동 배포하고 서버의 실행 이미지·건강 상태를 확인합니다.
 
-운영 대시보드는 기본적으로 HTTPS와 Secure 쿠키가 필요합니다. 서버 앞에 HTTPS reverse proxy를 두는 경우 원래 프로토콜을 `X-Forwarded-Proto`로 전달해야 합니다. 현재 서버의 HTTP 운영 모드는 배포 workflow에서 `ALLOW_INSECURE_DASHBOARD_HTTP=true`와 두 대시보드의 HTTPS/Secure 쿠키 설정 및 `DCID_COOKIE_SECURE=false`를 명시합니다. 관리 리스너는 서버의 `127.0.0.1:8088`에만 바인딩하며 SSH 터널을 통해 사용합니다. 포트 80은 보호 대상과 공개 telemetry만 제공하고 관리 경로는 404를 반환합니다. 관리 리스너는 보호 대상 콘텐츠를 제공하지 않습니다. Actions의 Deploy workflow는 `main` CI가 성공한 커밋만 SHA 태그로 배포하고, health 및 인증 smoke test 실패 시 직전 SHA로 복구합니다.
+새 서버를 준비할 때는 [`.env.example`](.env.example)을 기준으로 `IMAGE_PREFIX`, `PUBLIC_TARGET_ORIGIN`, 대상 목록과 비공개 설정을 구성합니다. 운영 Compose는 두 대시보드 비밀번호와 `PAYLOAD_FINGERPRINT_KEY`, `DCID_HMAC_SECRET`, `ACCOUNT_ID_HASH_KEY`, `OVERLAY_DETECTOR_KEY`가 없으면 시작하지 않습니다. 재배포에서는 기존 오버레이 서명 키와 데이터 볼륨을 유지하고 비공개 배포 환경을 주입해야 합니다. `.env`만으로 필수 비밀값이 모두 제공된다고 가정해 `docker compose pull`·`up`을 단독 실행하지 않습니다.
 
-```bash
-cp .env.example .env
-# .env의 IMAGE_PREFIX와 IMAGE_TAG를 배포 값으로 수정
-# TARGET_CHOICES에 내부 DNS 주소를 ID와 함께 등록하고 TARGET_DEFAULT_ID 지정
-# 예: ruby-shop=http://ruby-web-target:8080,juice-shop=http://juice-shop-target:3000
-# PUBLIC_TARGET_ORIGIN에는 실제 포트 80 주소 지정
-docker compose pull
-docker compose up -d
-```
+운영 대시보드는 기본적으로 HTTPS와 Secure 쿠키가 필요합니다. 서버 앞에 HTTPS reverse proxy를 두는 경우 원래 프로토콜을 `X-Forwarded-Proto`로 전달해야 합니다. 현재 서버의 HTTP 운영 설정은 `ALLOW_INSECURE_DASHBOARD_HTTP=true`, 두 대시보드의 HTTPS/Secure 쿠키 설정과 `DCID_COOKIE_SECURE=false`를 명시합니다. 관리 리스너는 서버의 `127.0.0.1:8088`에만 바인딩하며 SSH 터널을 통해 사용합니다. 포트 80은 보호 대상과 공개 telemetry만 제공하고 관리 경로는 404를 반환합니다. 관리 리스너는 보호 대상 콘텐츠를 제공하지 않습니다.
+
+수동 배포에서는 현재 실행 이미지와 설정·볼륨을 백업하고, 새 SHA의 이미지 읽기 권한과 Compose 설정을 먼저 검사합니다. `pull`과 `up --wait` 후 공개·관리 경로, 로그인, 두 오버레이, 실제 실행 태그와 대상을 검사합니다. 실패하면 이전 SHA로 복구하고 같은 검사를 반복합니다. 비밀번호와 토큰은 저장소·명령 인자·로그에 기록하지 않습니다.
 
 보호할 대상을 바꾸려면 사용자 컴퓨터에서 `ssh -L 8088:127.0.0.1:8088 USER@SERVER`를 열고 `http://127.0.0.1:8088/__detection/dashboard`의 **실험 대상**에서 선택합니다. 전환할 때 실행 ID가 새로 발급되며, 이후 `PUBLIC_TARGET_ORIGIN`의 포트 80으로 보낸 요청에 대상 ID와 실행 ID가 기록됩니다. 자동 방어 정책의 점수와 과거 최고 공격점수는 새 실행의 완료된 요청으로 다시 쌓이며 이전 실행에서 승계하지 않습니다. 방어 화면은 같은 관리 주소의 `/__defense/dashboard`입니다. 대시보드의 전체 요약은 보관된 여러 실행을 함께 집계하므로 개별 요청 상세의 ID로 구분합니다.
 
@@ -80,7 +74,7 @@ Juice Shop의 3·4단계에서 원본 `/rest/user/login`으로 보낸 요청은 
 
 운영 Compose는 Juice Shop과 RUBY Shop에 대해 대상별 CHeaT와 계정 오버레이를 각각 **비공개 Docker 네트워크**에서 실행하며 호스트 공개 포트는 추가하지 않습니다. WebSocket은 오버레이가 지원하지 않아 격리된 클라이언트에서는 차단하고 정상 클라이언트에서는 기존 대상에 연결합니다. RUBY Shop의 중위험 로그인은 가짜 401 응답이며, 오버레이가 Bearer/인증 쿠키를 원본에 전달하지 않으므로 해당 클라이언트의 인증 API는 401이 될 수 있습니다. 정상 클라이언트의 인증 요청은 기존 경로를 사용합니다.
 
-`TARGET_CHOICES`에는 `juice-shop=http://juice-shop-target:3000`, `ruby-shop=http://ruby-web-target:8080`을 등록해야 합니다. 다른 대상 ID에는 기존 Defense 경로를 사용합니다. 대상별 오버레이 상태 볼륨과 Defense의 경로 상태 볼륨은 재배포 후에도 보존해야 합니다. `main` 병합 뒤 CI가 성공하면 배포 workflow가 네 이미지를 SHA 태그로 배포하고, smoke test가 실패하면 이전 Compose와 이미지 태그로 복구합니다.
+`TARGET_CHOICES`에는 `juice-shop=http://juice-shop-target:3000`, `ruby-shop=http://ruby-web-target:8080`을 등록해야 합니다. 다른 대상 ID에는 기존 Defense 경로를 사용합니다. 대상별 오버레이 상태 볼륨과 Defense의 경로 상태 볼륨은 재배포 후에도 보존해야 합니다. `main` CI와 이미지 게시가 성공하면 해당 SHA를 수동 배포 작업에 인계합니다.
 
 ## 로컬 테스트
 
